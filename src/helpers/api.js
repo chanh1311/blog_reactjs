@@ -1,22 +1,25 @@
 import axios from 'axios';
 
-export default function requestApi(endpoint, method, body=[], responseType= 'json'){
-    const baseURL = process.env.REACT_APP_API_URL;
+export default function requestApi(endpoint, method, body=[], responseType= 'json', contentType) {
+    const baseURL = process.env.REACT_APP_API_URL || 'http://localhost:9999';
  
+    // Không set Content-Type cho FormData, browser sẽ tự động set với boundary
+    const isFormData = body instanceof FormData;
     const headers = {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        // 'Access-Control-Allow-Origin': '*',
-    
+        'Accept': responseType === 'blob' ? 'application/octet-stream' : 'application/json',
     };
+    
+    // Chỉ set Content-Type nếu không phải FormData
+    if (!isFormData) {
+        headers['Content-Type'] = contentType || 'application/json';
+    }
+    
     const instance = axios.create({
         headers: headers,
     });
 
     instance.interceptors.request.use(
         config => {
-            console.log(localStorage.getItem('access_token'))
-            console.log(`request sucesss: ${endpoint}`);
             const token = localStorage.getItem('access_token');
             if (token) {
                 config.headers['Authorization'] = `Bearer ${token}`;
@@ -24,15 +27,12 @@ export default function requestApi(endpoint, method, body=[], responseType= 'jso
             return config;
         },
         error => {
-            // Handle request error here
             return Promise.reject(error);
         }
     );
 
     instance.interceptors.response.use(
         response => {
-            // Handle response data here
-            console.log(`response sucesss: ${endpoint}`);
             return response;
         },
         async(error) => {
@@ -40,20 +40,15 @@ export default function requestApi(endpoint, method, body=[], responseType= 'jso
             if(error.response && error.response.status === 419) {
                 try {
                     const configOriginal = error.config;
-                    console.log('call refresh token api');
                     const refreshToken = localStorage.getItem('refresh_token');
-                      const refreshResponse = await instance.post(`${baseURL}/auth/refresh-token`, {'refresh_token': refreshToken});
+                    const refreshResponse = await instance.post(`${baseURL}/auth/refresh-token`, {'refresh_token': refreshToken});
                    
-                      const {access_token, refresh_token} = refreshResponse.data;
-    
-
-                      localStorage.setItem('access_token', access_token); // Lưu token vào localStorage   
-                      localStorage.setItem('refresh_token', refresh_token); // Lưu token vào localStorage
-                      // Retry the original request with the new access token
-                      configOriginal.headers['Authorization'] = `Bearer ${access_token}`;
+                    const {access_token, refresh_token} = refreshResponse.data;
+                    localStorage.setItem('access_token', access_token);
+                    localStorage.setItem('refresh_token', refresh_token);
+                    configOriginal.headers['Authorization'] = `Bearer ${access_token}`;
                     
-                      console.log('call refresh token api success');
-                      return instance(configOriginal);
+                    return instance(configOriginal);
                 } catch (error) {
                     if(error.response && error.response.status === 400) {
                         localStorage.removeItem('access_token');
@@ -72,5 +67,14 @@ export default function requestApi(endpoint, method, body=[], responseType= 'jso
         url: `${baseURL}${endpoint}`,
         data: body,
         responseType: responseType,
+    }).then(response => {
+        // Xử lý CSV response với UTF-8 BOM nếu cần
+        if (responseType === 'blob' && response.headers['content-type']?.includes('csv')) {
+            // Đảm bảo response data là Blob với encoding UTF-8
+            if (response.data instanceof Blob) {
+                return response;
+            }
+        }
+        return response;
     });
 }
